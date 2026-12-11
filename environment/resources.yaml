@@ -1,0 +1,28 @@
+# Runtime-only resources; paths are relative to /skills/weekly-skill.
+entry_script: scripts/finalize.py
+entry_url: skill://scripts/finalize.py
+path_base: skill_root
+text_files_max: 50
+per_file_bytes_max: 512000
+total_bytes_max: 2097152
+symlinks: false
+prepared_answers: false
+resources:
+  - {name: SKILL.md, path: "SKILL.md", description: "Skill entry: workflow, drawing grammar and boundaries"}
+  - {name: resources.yaml, path: "environment/resources.yaml", description: "Runtime resource manifest"}
+  - {name: answer.schema.json, path: "assets/answer.schema.json", description: "Workorder contract the Agent fills per case"}
+  - {name: prepare.py, path: "scripts/prepare.py", description: "Inventory input and extract source evidence blocks"}
+  - {name: render.py, path: "scripts/render.py", description: "Layout, SVG/PNG/PDF rendering, validation, sidecars"}
+  - {name: finalize.py, path: "scripts/finalize.py", description: "Orchestrate render and compose result.json"}
+  - {name: drawing-grammar.md, path: "references/drawing-grammar.md", description: "Entity/relation visual grammar and layout rules"}
+  - {name: method.md, path: "references/method.md", description: "Method, contract and maintenance notes"}
+  - {name: minimal-example.md, path: "references/minimal-example.md", description: "Synthetic minimal call and sample output"}
+  - {name: provenance.md, path: "references/provenance.md", description: "Sources, reuse boundaries and known limits"}
+  - {name: validation.md, path: "references/validation.md", description: "Local validation results and scope"}
+  - {name: GITHUB_URL.txt, path: "GITHUB_URL.txt", description: "Public repository link for the topic"}
+credential_source: environment_only
+runtime:
+  python: ">=3.10"
+  matplotlib: "scientific-python (preinstalled); used for PNG/PDF rendering"
+  default_network: false
+  development_artifacts_included: false

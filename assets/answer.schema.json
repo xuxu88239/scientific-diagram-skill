@@ -1,0 +1,172 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "EditableRelationshipSchematicWorkorder",
+  "type": "object",
+  "required": ["case_id", "figure_type", "title"],
+  "properties": {
+    "case_id": {"type": "string", "description": "原输入 case.json 的 case_id，禁止改写"},
+    "figure_type": {
+      "type": "string",
+      "enum": ["relationship_schematic", "mechanism", "flowchart", "bar_chart", "line_chart", "scatter"],
+      "description": "图型：前三者为实体关系图，后三者为数据图"
+    },
+    "title": {"type": "string", "description": "图题，来自任务要求，不含自造内容"},
+    "caption": {"type": "string", "description": "图注草稿，可空"},
+    "orientation": {
+      "type": "string",
+      "enum": ["left_to_right", "top_to_bottom", "auto"],
+      "default": "auto",
+      "description": "实体关系图的主流向，auto 由渲染器按关系拓扑决定"
+    },
+    "entities": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "label", "type", "evidence"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^g[0-9]+$", "description": "图内引用键，稳定递增"},
+          "label": {"type": "string", "description": "来源中该实体的准确名称，允许 Unicode 希腊字母/上下标"},
+          "type": {
+            "type": "string",
+            "enum": ["protein", "gene", "complex", "pathway", "process", "drug", "phenotype", "cell", "tissue", "molecule", "sample", "condition", "other"]
+          },
+          "group": {
+            "type": "string",
+            "enum": ["input", "upstream", "core", "downstream", "output", "control", "other"],
+            "description": "层级提示，用于布局排序；不确定可写 other"
+          },
+          "shape": {"type": "string", "enum": ["roundbox", "box", "ellipse", "circle", "hexagon"], "description": "可省略，按 type 自动映射"},
+          "note": {"type": "string"},
+          "evidence": {"$ref": "#/definitions/evidenceArray"}
+        },
+        "additionalProperties": true
+      }
+    },
+    "relations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "subject", "object", "type", "evidence"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^e[0-9]+$"},
+          "subject": {"type": "string", "description": "指回 entities[].id"},
+          "object": {"type": "string", "description": "指回 entities[].id"},
+          "type": {
+            "type": "string",
+            "enum": ["activation", "inhibition", "phosphorylation", "dephosphorylation", "binding", "translocation", "upregulates", "downregulates", "contains", "part_of", "produces", "converts_to", "sequence", "causal", "associates_with"]
+          },
+          "label": {"type": "string", "description": "可选动词/机制标注，如 P、−P、translocates"},
+          "evidence": {"$ref": "#/definitions/evidenceArray"}
+        },
+        "additionalProperties": true
+      }
+    },
+    "containment": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["container", "members", "evidence"],
+        "properties": {
+          "container": {"type": "string"},
+          "members": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+          "evidence": {"$ref": "#/definitions/evidenceArray"}
+        },
+        "additionalProperties": true
+      }
+    },
+    "legend": {
+      "type": "object",
+      "description": "图例映射；实体关系图用于把 group/type 映射到颜色形状，数据图用于把分类映射到系列样式",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["label", "evidence"],
+            "properties": {
+              "label": {"type": "string"},
+              "color": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"},
+              "shape": {"type": "string", "enum": ["box", "ellipse", "arrow", "tbar", "line", "marker"]},
+              "evidence": {"$ref": "#/definitions/evidenceArray"}
+            },
+            "additionalProperties": true
+          }
+        }
+      }
+    },
+    "data": {
+      "type": "object",
+      "description": "数据图输入；从来源数据表逐项转写，不做统计计算",
+      "properties": {
+        "x": {"type": "object", "properties": {"label": {"type": "string"}, "unit": {"type": "string"}, "values": {"type": "array"}}},
+        "y": {"type": "object", "properties": {"label": {"type": "string"}, "unit": {"type": "string"}}},
+        "series": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "label", "points", "evidence"],
+            "properties": {
+              "id": {"type": "string", "pattern": "^s[0-9]+$"},
+              "label": {"type": "string"},
+              "color": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"},
+              "marker": {"type": "string", "enum": ["o", "s", "^", "v", "d", "none"]},
+              "points": {"type": "array", "items": {"type": "object", "properties": {"x": {}, "y": {}}}},
+              "evidence": {"$ref": "#/definitions/evidenceArray"}
+            },
+            "additionalProperties": true
+          }
+        },
+        "evidence": {"$ref": "#/definitions/evidenceArray"}
+      }
+    },
+    "changes": {
+      "type": "array",
+      "description": "编辑记录；生成任务可空，编辑任务必须逐项记录 what/from/to/why",
+      "items": {
+        "type": "object",
+        "required": ["target", "action", "reason", "evidence"],
+        "properties": {
+          "target": {"type": "string"},
+          "action": {"type": "string", "enum": ["add_entity", "remove_entity", "relabel", "retype", "add_relation", "remove_relation", "redirect", "recolor", "rescale", "other"]},
+          "from": {"type": "string"},
+          "to": {"type": "string"},
+          "reason": {"type": "string"},
+          "evidence": {"$ref": "#/definitions/evidenceArray"}
+        },
+        "additionalProperties": true
+      }
+    },
+    "notes": {"type": "string"},
+    "uncertainty": {"type": "array", "items": {"type": "string"}},
+    "conflicts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["a", "b", "description", "evidence"],
+        "properties": {
+          "a": {"type": "string"},
+          "b": {"type": "string"},
+          "description": {"type": "string"},
+          "evidence": {"$ref": "#/definitions/evidenceArray"}
+        }
+      }
+    }
+  },
+  "definitions": {
+    "evidenceArray": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["source_id", "quote"],
+        "properties": {
+          "source_id": {"type": "string", "description": "指向 reading-manifest.json 中登记的来源 ID"},
+          "locator": {"type": "string", "description": "来源内定位：行号/段落 id/单元格/页码"},
+          "quote": {"type": "string", "description": "来源原文逐字短引（仅 NFKC/空白归一）"}
+        },
+        "additionalProperties": true
+      }
+    }
+  }
+}
