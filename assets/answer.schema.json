@@ -99,8 +99,9 @@
       "type": "object",
       "description": "数据图输入；从来源数据表逐项转写，不做统计计算",
       "properties": {
-        "x": {"type": "object", "properties": {"label": {"type": "string"}, "unit": {"type": "string"}, "values": {"type": "array"}}},
-        "y": {"type": "object", "properties": {"label": {"type": "string"}, "unit": {"type": "string"}}},
+        "orientation": {"type": "string", "enum": ["vertical", "horizontal"], "default": "vertical"},
+        "x": {"type": "object", "properties": {"label": {"type": "string"}, "unit": {"type": "string"}, "values": {"type": "array"}, "scale": {"type": "string", "enum": ["linear", "log"]}}},
+        "y": {"type": "object", "properties": {"label": {"type": "string"}, "unit": {"type": "string"}, "scale": {"type": "string", "enum": ["linear", "log"]}}},
         "series": {
           "type": "array",
           "items": {
@@ -111,7 +112,18 @@
               "label": {"type": "string"},
               "color": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"},
               "marker": {"type": "string", "enum": ["o", "s", "^", "v", "d", "none"]},
-              "points": {"type": "array", "items": {"type": "object", "properties": {"x": {}, "y": {}}}},
+              "error": {"type": "number", "description": "该系列统一的 y 误差"},
+              "points": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "x": {}, "y": {"type": "number"},
+                    "error": {"type": "number", "description": "该点的 y 误差，覆盖系列级"},
+                    "error_lo": {"type": "number"}, "error_hi": {"type": "number"}
+                  }
+                }
+              },
               "evidence": {"$ref": "#/definitions/evidenceArray"}
             },
             "additionalProperties": true

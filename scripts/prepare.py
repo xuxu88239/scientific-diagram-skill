@@ -18,7 +18,7 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 TEXT_EXTS = {".txt", ".md", ".markdown", ".json", ".csv", ".tsv", ".yaml", ".yml",
              ".py", ".log", ".xml", ".html", ".bib", ".tex", ".tsv"}
@@ -175,6 +175,37 @@ def split_blocks(text: str, locator_kind: str) -> list[dict]:
     return blocks
 
 
+def try_ocr(path: Path) -> tuple[str, str]:
+    """Extract text from a raster image via whatever OCR is available at runtime.
+
+    Prefers the platform `tesseract` CLI (ocr-tool), falls back to `pytesseract`.
+    Returns (text, backend_label); text is "" when no backend or no output.
+    Never fabricates text when OCR is unavailable.
+    """
+    # 1. tesseract CLI: try English+Chinese then English only.
+    for langs in ("eng+chi_sim", "eng"):
+        try:
+            proc = subprocess.run(["tesseract", str(path), "stdout", "-l", langs],
+                                  capture_output=True, text=True, timeout=180)
+        except FileNotFoundError:
+            break  # tesseract binary missing; fall through to pytesseract
+        except Exception:
+            continue  # transient; try next language
+        out = (proc.stdout or "").strip()
+        if proc.returncode == 0 and out:
+            return out, f"tesseract:{langs}"
+    # 2. pytesseract + Pillow wrapper.
+    try:
+        import pytesseract
+        from PIL import Image
+        out = (pytesseract.image_to_string(Image.open(path), lang="eng") or "").strip()
+        if out:
+            return out, "pytesseract:eng"
+    except Exception:
+        pass
+    return "", "ocr_unavailable"
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--input-dir", required=True)
@@ -226,8 +257,18 @@ def main(argv=None) -> int:
         digest = sha256(p)
         ext = p.suffix.lower()
         if ext in IMAGE_EXTS and ext != ".pdf":
-            images.append({"source_id": sid, "file": rel, "sha256": digest,
-                           "note": "binary image; no text layer extracted. Describe or edit only via task/vision/OCR evidence."})
+            ocr_text, backend = try_ocr(p)
+            if ocr_text:
+                sources.append({"source_id": sid, "file": rel, "role": "material",
+                                "kind": "image-ocr", "sha256": digest,
+                                "chars": len(ocr_text), "ocr_backend": backend})
+                for b in split_blocks(ocr_text, "ocrL"):
+                    blocks.append({"source_id": sid, "locator": b["locator"],
+                                   "section": None, "text": b["text"]})
+            else:
+                images.append({"source_id": sid, "file": rel, "sha256": digest,
+                               "note": f"binary image; no text layer; OCR backend: {backend}. "
+                                       "Describe or edit only via task/vision evidence."})
             continue
         if ext == ".pdf":
             text, page_blocks = extract_pdf(p, work_dir)

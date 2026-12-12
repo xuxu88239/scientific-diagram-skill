@@ -18,7 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import render  # noqa: E402
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 
 def now_iso() -> str:
@@ -168,22 +168,30 @@ def run(args):
     conflicts = workorder.get("conflicts", [])
 
     scene = None
+    layout_issues = None
     try:
         rendered = render.render(workorder, manifest, output_dir)
         artifacts.update({
             "svg": rendered["svg"], "png": rendered["png"], "pdf": rendered["pdf"],
         })
         scene = rendered.get("scene")
+        layout_issues = rendered.get("layout_issues")
     except Exception as exc:
         errors.append({"kind": "render_failed", "detail": str(exc),
                        "traceback": traceback.format_exc()[:2000]})
         limitations.append("Rendering failed; SVG/PNG/PDF may be missing.")
 
     if "svg" in artifacts:
+        cmyk_file, cmyk_detail = render.export_cmyk(output_dir)
+        # CMYK is an optional print enhancement: record the result in qa/artifacts
+        # but do not downgrade status (gs absence is not a scientific defect).
+        artifacts["cmyk_pdf"] = cmyk_file
+        artifacts["cmyk_detail"] = cmyk_detail
         render.write_manifest(workorder, manifest, scene, output_dir)
         render.write_change_log(workorder, manifest, answer_sha, output_dir)
         render.write_caption(workorder, output_dir)
-        qa = render.write_qa(workorder, manifest, errors, warnings, output_dir, artifacts)
+        qa = render.write_qa(workorder, manifest, errors, warnings, output_dir,
+                             artifacts, scene=scene, layout_issues=layout_issues)
         artifacts.update({
             "manifest": "manifest.json", "change_log": "change_log.json",
             "qa_report": "qa_report.json", "caption": "figure-caption.md",
@@ -249,6 +257,40 @@ def compose_result(case_id, status, artifacts, sources, errors, warnings,
     }
 
 
+def check(args):
+    """Validate-only preflight: report hard errors and warnings so the agent
+    can fix the workorder before the (more expensive) render+finalize pass."""
+    input_dir = Path(args.input_dir)
+    work_dir = Path(args.work_dir)
+    answer_path = Path(args.answer)
+    case_id = None
+    case_path = input_dir / "case.json"
+    if case_path.is_file():
+        try:
+            case_id = load_json(case_path).get("case_id") or load_json(case_path).get("id")
+        except Exception:
+            pass
+    manifest_path = work_dir / "reading-manifest.json"
+    manifest = load_json(manifest_path) if manifest_path.is_file() else \
+        {"blocks": [], "sources": [], "images": [], "warnings": []}
+    if not answer_path.is_file():
+        print(json.dumps({"ok": False, "case_id": case_id,
+                          "errors": [{"kind": "missing_agent_answer", "detail": str(answer_path)}],
+                          "warnings": []}, ensure_ascii=False))
+        return 1
+    try:
+        workorder = load_json(answer_path)
+    except Exception as exc:
+        print(json.dumps({"ok": False, "case_id": case_id,
+                          "errors": [{"kind": "answer_invalid", "detail": str(exc)}],
+                          "warnings": []}, ensure_ascii=False))
+        return 1
+    errors, warnings = render.validate(workorder, manifest)
+    print(json.dumps({"ok": not errors, "case_id": case_id,
+                      "errors": errors, "warnings": warnings}, ensure_ascii=False))
+    return 0 if not errors else 1
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -258,9 +300,16 @@ def main(argv=None):
     r.add_argument("--skill-dir", required=True)
     r.add_argument("--output-dir", required=True)
     r.add_argument("--work-dir", required=True)
+    c = sub.add_parser("check")
+    c.add_argument("--input-dir", required=True)
+    c.add_argument("--answer", required=True)
+    c.add_argument("--skill-dir", required=True)
+    c.add_argument("--work-dir", required=True)
     args = ap.parse_args(argv)
     if args.cmd == "run":
         return run(args)
+    if args.cmd == "check":
+        return check(args)
     return 2
 
 

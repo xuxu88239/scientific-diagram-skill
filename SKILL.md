@@ -52,7 +52,29 @@ python /skills/weekly-skill/scripts/prepare.py \
 - 生成/转化 → 物质流箭头；时序/然后 → 箭头加序号；并列 → 同层并排不连线。
 - 上游放左侧（水平流向）或上方（垂直流向），下游放右侧/下方。
 
+关系 `type` 用规范词（决定视觉），原文动词写进 `label`。把来源动词归入：箭头类 `activation/stimulation/induction/promotion/increase/phosphorylation/translocation/production/recruitment/release/sequence/causal`；抑制类 `inhibition/downregulation/suppression/blockade/repression/decrease/knockdown`；结合/关联类 `binding/association/interaction/dimerization`；包含类 `contains/part_of`。拿不准方向或类型时，保留原文措辞写进 `label` 并把不确定写进 `uncertainty`，不擅自判定方向。
+
+### 3b. 编辑已有图稿（source-preserving edit）
+
+当 `task.md` 要求**修改**一张已有图稿（而非从零生成）时，先把它当来源材料读，再按「最小改动」重写完整 workorder，不要凭空重画：
+
+1. `prepare` 已把输入里的 `.svg` 拆成 `<text>` 文字块与 `gid` 结构、`.pdf` 拆成逐页文字、`.docx/.pptx/.xlsx` 拆成文字/单元格；先读这些，确认现有图里的实体、关系、数值、图例和来源绑定。
+2. 只改任务要求改的部分：改标签用 `relabel`、改关系方向用 `redirect`、加/删实体或关系用 `add_*`/`remove_*`、改数值或颜色用 `rescale`/`recolor`。
+3. 每条改动都写进 `changes[]`：`target`、`action`、`from`、`to`、`reason`，并给 `evidence` 逐字短引；未改动的元素保留原 `evidence` 不重写。
+4. 最终 `agent_answer.json` 是**编辑后的完整终态**（含未改动元素），不是只写改动项；`changes[]` 是「改了什么、为什么」的可核验记录。
+5. `finalize` 会渲染终态并把 `changes[]` 原样写入 `change_log.json`，实现「图稿可复核 + 改动可追溯」的源保留编辑。
+
 ### 4. 渲染、QA 与交付
+
+先做一次校验预检（不渲染，代价低），有硬错误就修正 answer 后重跑：
+
+```bash
+python /skills/weekly-skill/scripts/finalize.py check \
+  --input-dir /input --answer /app/work/agent_answer.json \
+  --skill-dir /skills/weekly-skill --work-dir /app/work
+```
+
+`check` 输出 `ok=false` 与具体 `errors`（缺实体/端点非法/证据不可溯源/数值不在来源/图例数目不符）。按错误定位修正 `agent_answer.json` 后再正式渲染：
 
 ```bash
 python /skills/weekly-skill/scripts/finalize.py run \
@@ -77,6 +99,7 @@ python /skills/weekly-skill/scripts/finalize.py run \
 | `figure.svg` | 可编辑矢量源文件：文字可选、元素带稳定 `gid`，含根级 `data-case-id`/`data-figure-type` 元数据 |
 | `figure.png` | 300 dpi 位图预览，供目检遮挡、误连、层级与图例 |
 | `figure.pdf` | 矢量导出件，内嵌字体，符合期刊投稿要求 |
+| `figure-cmyk.pdf` | 可选：Ghostscript 可用时自动产出的打印 CMYK PDF（prepress、字体内嵌）；不可用时在 `qa_report.json` 记录原因 |
 | `manifest.json` | 每个实体/关系/数值/图例项 → `source_id`、定位与逐字短引，可独立复核 |
 | `change_log.json` | 生成或编辑的改动记录、输入与 answer 哈希 |
 | `qa_report.json` | 结构、证据、图例—数据一致、导出检查结果 |
@@ -85,8 +108,8 @@ python /skills/weekly-skill/scripts/finalize.py run \
 
 ## 导出合规检查
 
-渲染后自动检查并记入 `qa_report.json`：尺寸（mm）、PNG 分辨率（dpi≥300）、PDF 字体是否内嵌、SVG 是否含 `<text>`（文字可选）、色板是否全部为 sRGB 十六进制、图例项数与数据/分类数是否一致。字体缺失、导出失败、色彩空间不符均记录原因与处置，不伪造通过。
+渲染后自动检查并记入 `qa_report.json`：尺寸（mm）、PNG 分辨率（dpi≥300）、PDF 字体是否内嵌、SVG 是否含 `<text>`（文字可选）、色板是否全部为 sRGB 十六进制、图例项数与数据/分类数是否一致，并在 Ghostscript 可用时产出打印用 CMYK PDF。字体缺失、导出失败、色彩空间不符均记录原因与处置，不伪造通过。期刊/模板尺寸、CMYK、出血与线宽预设见 `references/export-presets.md`。
 
 ## 最小示例与验证
 
-最小合成调用与示意输出见 `references/minimal-example.md`，不含组织方案例、白板或预制答案。开发验证覆盖成功生成、关系方向/抑制 T 形、包含嵌套、图例与数据一致、数据更新重绘、缺证据拒绝、导出三件套与结果契约保留。方法与维护边界见 `references/method.md`；来源与借鉴边界见 `references/provenance.md`。
+最小合成调用与示意输出见 `references/minimal-example.md`，不含组织方案例、白板或预制答案。开发验证覆盖成功生成、关系方向/抑制 T 形、包含嵌套、图例与数据一致、数据更新重绘、误差棒与分类轴、编辑（source-preserving）、缺证据/伪造标签拒绝、导出三件套与结果契约保留。方法与维护边界见 `references/method.md`；来源与借鉴边界见 `references/provenance.md`。

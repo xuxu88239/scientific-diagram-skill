@@ -15,6 +15,7 @@ resources:
   - {name: render.py, path: "scripts/render.py", description: "Layout, SVG/PNG/PDF rendering, validation, sidecars"}
   - {name: finalize.py, path: "scripts/finalize.py", description: "Orchestrate render and compose result.json"}
   - {name: drawing-grammar.md, path: "references/drawing-grammar.md", description: "Entity/relation visual grammar and layout rules"}
+  - {name: export-presets.md, path: "references/export-presets.md", description: "Journal/template sizes, CMYK and bleed export presets"}
   - {name: method.md, path: "references/method.md", description: "Method, contract and maintenance notes"}
   - {name: minimal-example.md, path: "references/minimal-example.md", description: "Synthetic minimal call and sample output"}
   - {name: provenance.md, path: "references/provenance.md", description: "Sources, reuse boundaries and known limits"}

@@ -14,8 +14,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import re
+import subprocess
 import unicodedata
 from collections import deque
 from datetime import datetime, timezone
@@ -29,7 +29,7 @@ matplotlib.rcParams["svg.hashsalt"] = "figure-skill-v1"
 from matplotlib.patches import FancyArrowPatch, FancyBboxPatch, Polygon
 from matplotlib.lines import Line2D
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 UNIT = 0.08  # inches per data unit
 
 
@@ -81,20 +81,50 @@ MARKER_SHAPE = {"o": "o", "s": "s", "^": "^", "v": "v", "d": "D", "none": "none"
 SERIES_COLORS = ["#1f77b4", "#d62728", "#2ca02c", "#ff7f0e", "#9467bd",
                  "#8c564b", "#17becf", "#7f7f7f", "#e377c2", "#bcbd22"]
 
-ARROW_RELATIONS = {"activation", "upregulates", "phosphorylation",
-                   "dephosphorylation", "translocation", "produces",
-                   "converts_to", "sequence", "causal"}
-TBAR_RELATIONS = {"inhibition", "downregulates"}
-LINE_RELATIONS = {"binding", "associates_with", "part_of"}
+ARROW_RELATIONS = {
+    "activation", "activates", "upregulates", "up-regulation", "stimulates",
+    "induces", "promotes", "increases", "enhances", "phosphorylation",
+    "phosphorylates", "dephosphorylation", "dephosphorylates", "translocation",
+    "translocates", "translocates_to", "recruits", "releases", "produces",
+    "generates", "secretes", "converts_to", "catalyzes", "mediates", "drives",
+    "cleaves", "sequence", "then", "causal", "leads_to", "results_in",
+    "activates_via", "facilitates", "triggers",
+}
+TBAR_RELATIONS = {
+    "inhibition", "inhibits", "downregulates", "down-regulation", "suppresses",
+    "blocks", "represses", "reduces", "decreases", "prevents", "inactivates",
+    "inactivates_by", "knocks_down", "silences", "antagonizes", "impairs",
+    "attenuates", "abolishes",
+}
+LINE_RELATIONS = {
+    "binding", "binds", "associates_with", "interacts_with", "binds_to",
+    "dimerizes", "colocalizes", "correlates", "forms_complex_with",
+    "part_of", "composes", "consists_of",
+}
 
 RELATION_DEFAULT_LABEL = {
-    "activation": "activates", "inhibition": "inhibits",
-    "upregulates": "up-regulates", "downregulates": "down-regulates",
-    "phosphorylation": "P", "dephosphorylation": "-P",
-    "translocation": "translocates", "produces": "produces",
-    "converts_to": "converts to", "sequence": "then",
-    "causal": "leads to", "binding": "binds", "associates_with": "associates",
-    "part_of": "part of",
+    "activation": "activates", "activates": "activates",
+    "inhibition": "inhibits", "inhibits": "inhibits",
+    "upregulates": "up-regulates", "up-regulation": "up-regulates",
+    "downregulates": "down-regulates", "down-regulation": "down-regulates",
+    "stimulates": "stimulates", "induces": "induces", "promotes": "promotes",
+    "increases": "increases", "enhances": "enhances", "suppresses": "suppresses",
+    "blocks": "blocks", "represses": "represses", "reduces": "reduces",
+    "decreases": "decreases", "prevents": "prevents", "inactivates": "inactivates",
+    "knocks_down": "knocks down", "silences": "silences", "antagonizes": "antagonizes",
+    "phosphorylation": "P", "phosphorylates": "P",
+    "dephosphorylation": "-P", "dephosphorylates": "-P",
+    "translocation": "translocates", "translocates": "translocates",
+    "translocates_to": "translocates", "recruits": "recruits", "releases": "releases",
+    "produces": "produces", "generates": "generates", "secretes": "secretes",
+    "converts_to": "converts to", "catalyzes": "catalyzes", "mediates": "mediates",
+    "drives": "drives", "cleaves": "cleaves", "sequence": "then", "then": "then",
+    "causal": "leads to", "leads_to": "leads to", "results_in": "leads to",
+    "triggers": "triggers", "facilitates": "facilitates",
+    "binding": "binds", "binds": "binds", "binds_to": "binds",
+    "associates_with": "associates", "interacts_with": "interacts",
+    "dimerizes": "dimerizes", "colocalizes": "colocalizes", "correlates": "correlates",
+    "forms_complex_with": "complex", "part_of": "part of",
 }
 
 
@@ -150,6 +180,36 @@ def _value_in_manifest(manifest, value_str):
     return False
 
 
+GREEK = {"α": "alpha", "β": "beta", "γ": "gamma", "δ": "delta", "ε": "epsilon",
+         "ζ": "zeta", "η": "eta", "θ": "theta", "ι": "iota", "κ": "kappa",
+         "λ": "lambda", "μ": "mu", "ν": "nu", "ξ": "xi", "ο": "omicron",
+         "π": "pi", "ρ": "rho", "σ": "sigma", "τ": "tau", "υ": "upsilon",
+         "φ": "phi", "χ": "chi", "ψ": "psi", "ω": "omega"}
+
+
+def sci_norm(s: str) -> str:
+    """Normalize a scientific label for traceability: lower-case, Greek letters
+    to names, punctuation to spaces. TNF-α == TNF-alpha == tnf alpha."""
+    s = unicodedata.normalize("NFKC", s or "").lower()
+    for g, name in GREEK.items():
+        s = s.replace(g, name)
+    s = re.sub(r"[^a-z0-9]+", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _label_in_manifest(manifest, label):
+    q = sci_norm(label)
+    if not q or len(q) < 3:
+        return False
+    for b in manifest.get("blocks", []):
+        if q in sci_norm(b["text"]):
+            return True
+    for s in manifest.get("sources", []):
+        if q in sci_norm(s.get("text", "")):
+            return True
+    return False
+
+
 def validate(workorder, manifest):
     errors, warnings = [], []
     ents = workorder.get("entities", [])
@@ -178,7 +238,11 @@ def validate(workorder, manifest):
                         if not _value_in_manifest(manifest, str(v)):
                             errors.append({"kind": "value_not_in_source",
                                            "id": sid, "value": str(v)})
+                if p.get("y") is None:
+                    errors.append({"kind": "point_missing_y", "id": sid,
+                                   "point": p.get("x")})
     seen = set()
+    label_of = {}
     for e in ents:
         if not e.get("id"):
             errors.append({"kind": "entity_missing_id"})
@@ -187,22 +251,48 @@ def validate(workorder, manifest):
         seen.add(e.get("id"))
         if not e.get("label"):
             errors.append({"kind": "entity_missing_label", "id": e.get("id")})
+        else:
+            label_of[e["id"]] = e["label"]
+    for e in ents:
+        if not e.get("evidence"):
+            if e.get("label") and not _label_in_manifest(manifest, e["label"]):
+                errors.append({"kind": "entity_not_traceable", "id": e.get("id"),
+                               "label": e.get("label")})
+            else:
+                warnings.append({"kind": "no_evidence", "id": e.get("id"),
+                                 "detail": "entity lacks an evidence quote; traceability relies on label match"})
+            continue
         for ev in e.get("evidence", []):
             if not _find_quote(manifest, ev.get("source_id"), ev.get("quote")):
-                errors.append({"kind": "evidence_not_found", "id": e.get("id"),
-                               "source_id": ev.get("source_id"),
-                               "quote": (ev.get("quote") or "")[:80]})
+                if e.get("label") and _label_in_manifest(manifest, e["label"]):
+                    warnings.append({"kind": "evidence_quote_not_verbatim",
+                                     "id": e.get("id"), "label": e.get("label"),
+                                     "source_id": ev.get("source_id")})
+                else:
+                    errors.append({"kind": "evidence_not_found", "id": e.get("id"),
+                                   "label": e.get("label"),
+                                   "source_id": ev.get("source_id"),
+                                   "quote": (ev.get("quote") or "")[:80]})
     rels = workorder.get("relations", [])
     for r in rels:
         if r.get("subject") not in ids:
             errors.append({"kind": "relation_bad_endpoint", "id": r.get("id"), "subject": r.get("subject")})
         if r.get("object") not in ids:
             errors.append({"kind": "relation_bad_endpoint", "id": r.get("id"), "object": r.get("object")})
+        sub_label = label_of.get(r.get("subject"), "")
+        obj_label = label_of.get(r.get("object"), "")
         for ev in r.get("evidence", []):
             if not _find_quote(manifest, ev.get("source_id"), ev.get("quote")):
-                errors.append({"kind": "evidence_not_found", "id": r.get("id"),
-                               "source_id": ev.get("source_id"),
-                               "quote": (ev.get("quote") or "")[:80]})
+                if (sub_label and _label_in_manifest(manifest, sub_label)) and \
+                   (obj_label and _label_in_manifest(manifest, obj_label)):
+                    warnings.append({"kind": "evidence_quote_not_verbatim",
+                                     "id": r.get("id"), "subject": sub_label,
+                                     "object": obj_label, "source_id": ev.get("source_id")})
+                else:
+                    errors.append({"kind": "evidence_not_found", "id": r.get("id"),
+                                   "subject": sub_label, "object": obj_label,
+                                   "source_id": ev.get("source_id"),
+                                   "quote": (ev.get("quote") or "")[:80]})
     for c in workorder.get("containment", []):
         if c.get("container") not in ids:
             errors.append({"kind": "containment_bad_container", "container": c.get("container")})
@@ -262,12 +352,13 @@ def build_scene(workorder):
     orientation = workorder.get("orientation", "auto")
 
     level, order = assign_levels(ents, rels)
+    ent_by_id = {e["id"]: e for e in ents}
     levels: dict[int, list[str]] = {}
     for i in order:
         levels.setdefault(level[i], []).append(i)
     for lv in levels:
         levels[lv].sort(key=lambda i: (GROUP_ORDER.get(
-            next((e.get("group") for e in ents if e["id"] == i), "other"), 9),
+            ent_by_id[i].get("group", "other"), 9),
             next((k for k, e in enumerate(ents) if e["id"] == i), 0)))
 
     box = {}
@@ -282,11 +373,6 @@ def build_scene(workorder):
                         "type": e.get("type"), "group": e.get("group", "other"),
                         "x": 0.0, "y": 0.0}
 
-    if orientation == "top_to_bottom":
-        cols = levels  # vertical flow: levels become rows
-    else:
-        cols = levels
-
     num_levels = max(levels) + 1 if levels else 1
     max_rows = max(len(v) for v in levels.values()) if levels else 1
     col_w = 15.0
@@ -297,7 +383,6 @@ def build_scene(workorder):
         xc = margin + lv * col_w + col_w / 2
         total_h = max_rows * row_h
         start_y = margin + total_h / 2
-        # center the column vertically
         k = len(members)
         for j, i in enumerate(members):
             yc = start_y - (k - 1) * row_h / 2 + j * row_h if k > 1 else start_y
@@ -391,7 +476,9 @@ def _draw_shape(ax, b, gid):
     return p
 
 
-def _draw_relation(ax, box, rel, gid, color):
+def _draw_relation(ax, box, rel, gid, color, scene=None, placed=None):
+    # Straight edge-to-edge connectors (proven baseline). scene/placed are kept
+    # for caller compatibility but not used; label sits at the segment midpoint.
     src, dst = rel["subject"], rel["object"]
     (x1, y1), (x2, y2), _ = _connector(box, src, dst)
     rtype = rel.get("type")
@@ -400,13 +487,12 @@ def _draw_relation(ax, box, rel, gid, color):
     if rtype in ARROW_RELATIONS:
         gap = 2.5
         if abs(x2 - x1) >= abs(y2 - y1):
-            sx2 = x2 - gap if x2 > x1 else x2 + gap
+            ex = x2 - gap if x2 > x1 else x2 + gap
+            p2 = (ex, y2)
         else:
-            sy2 = y2 - gap if y2 > y1 else y2 + gap
-        p1 = (x1, y1)
-        p2 = (sx2 if abs(x2 - x1) >= abs(y2 - y1) else x2,
-              sy2 if abs(y2 - y1) > abs(x2 - x1) else y2)
-        a = FancyArrowPatch(p1, p2, arrowstyle="-|>", mutation_scale=13,
+            ey = y2 - gap if y2 > y1 else y2 + gap
+            p2 = (x2, ey)
+        a = FancyArrowPatch((x1, y1), p2, arrowstyle="-|>", mutation_scale=13,
                             color=color, lw=lw, shrinkA=0, shrinkB=0)
         a.set_gid(gid)
         ax.add_patch(a)
@@ -414,18 +500,22 @@ def _draw_relation(ax, box, rel, gid, color):
         gap = 2.0
         if abs(x2 - x1) >= abs(y2 - y1):
             ex = x2 - gap if x2 > x1 else x2 + gap
-            line = Line2D([x1, ex], [y1, y2], color=color, lw=lw, solid_capstyle="round")
+            line = Line2D([x1, ex], [y1, y2], color=color, lw=lw,
+                          solid_capstyle="round")
             line.set_gid(gid)
             ax.add_line(line)
-            bar = Line2D([ex, ex], [y2 - 2.2, y2 + 2.2], color=color, lw=2.6, solid_capstyle="round")
+            bar = Line2D([ex, ex], [y2 - 2.2, y2 + 2.2], color=color, lw=2.6,
+                         solid_capstyle="round")
             bar.set_gid(gid + ":bar")
             ax.add_line(bar)
         else:
             ey = y2 - gap if y2 > y1 else y2 + gap
-            line = Line2D([x1, x2], [y1, ey], color=color, lw=lw, solid_capstyle="round")
+            line = Line2D([x1, x2], [y1, ey], color=color, lw=lw,
+                          solid_capstyle="round")
             line.set_gid(gid)
             ax.add_line(line)
-            bar = Line2D([x2 - 2.2, x2 + 2.2], [ey, ey], color=color, lw=2.6, solid_capstyle="round")
+            bar = Line2D([x2 - 2.2, x2 + 2.2], [ey, ey], color=color, lw=2.6,
+                         solid_capstyle="round")
             bar.set_gid(gid + ":bar")
             ax.add_line(bar)
     else:
@@ -439,6 +529,81 @@ def _draw_relation(ax, box, rel, gid, color):
                     fontsize=6.5, color=color)
         t.set_gid(gid + ":label")
     return
+
+
+def _edge_polyline(box, rel, scene=None):
+    """Reconstruct the edge path (straight connector) for geometric QA."""
+    src, dst = rel["subject"], rel["object"]
+    (x1, y1), (x2, y2), _ = _connector(box, src, dst)
+    return [(x1, y1), (x2, y2)]
+
+
+def _orient(a, b, c):
+    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+
+def _on_seg(a, b, c):
+    return (min(a[0], b[0]) <= c[0] <= max(a[0], b[0]) and
+            min(a[1], b[1]) <= c[1] <= max(a[1], b[1]))
+
+
+def _seg_intersect(p1, p2, p3, p4):
+    d1 = _orient(p3, p4, p1)
+    d2 = _orient(p3, p4, p2)
+    d3 = _orient(p1, p2, p3)
+    d4 = _orient(p1, p2, p4)
+    if ((d1 > 0 and d2 < 0) or (d1 < 0 and d2 > 0)) and \
+       ((d3 > 0 and d4 < 0) or (d3 < 0 and d4 > 0)):
+        return True
+    return (d1 == 0 and _on_seg(p3, p4, p1)) or (d2 == 0 and _on_seg(p3, p4, p2)) or \
+           (d3 == 0 and _on_seg(p1, p2, p3)) or (d4 == 0 and _on_seg(p1, p2, p4))
+
+
+def _seg_rect_intersect(p, q, rect):
+    x0, y0, x1, y1 = rect
+    if (x0 <= p[0] <= x1 and y0 <= p[1] <= y1) or (x0 <= q[0] <= x1 and y0 <= q[1] <= y1):
+        return True
+    corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    for i in range(4):
+        if _seg_intersect(p, q, corners[i], corners[(i + 1) % 4]):
+            return True
+    return False
+
+
+def detect_layout_issues(box, workorder, scene):
+    """Report edge-edge crossings and edge-box crossings (straight/arc polyline
+    approximation). Informational QA, not a scientific correctness gate."""
+    rels = [r for r in workorder.get("relations", [])
+            if r.get("type") not in ("contains", "part_of")
+            and r.get("subject") in box and r.get("object") in box]
+    polylines = [(r["id"], _edge_polyline(box, r, scene),
+                  r.get("subject"), r.get("object")) for r in rels]
+    crossings, box_crossings = [], []
+    for i, (rid, poly, rs, ro) in enumerate(polylines):
+        for eid, b in box.items():
+            if eid in (rs, ro):
+                continue
+            rect = (b["x"], b["y"], b["x"] + b["w"], b["y"] + b["h"])
+            for k in range(len(poly) - 1):
+                if _seg_rect_intersect(poly[k], poly[k + 1], rect):
+                    box_crossings.append({"edge": rid, "box": eid})
+                    break
+        for j in range(i + 1, len(polylines)):
+            rjd, poly2, rs2, ro2 = polylines[j]
+            if rs in (rs2, ro2) or ro in (rs2, ro2):
+                continue  # shared endpoint: edges legitimately meet at a node
+            hit = False
+            for k in range(len(poly) - 1):
+                for m in range(len(poly2) - 1):
+                    if _seg_intersect(poly[k], poly[k + 1], poly2[m], poly2[m + 1]):
+                        crossings.append({"edge_a": rid, "edge_b": rjd})
+                        hit = True
+                        break
+                if hit:
+                    break
+    return {"edge_crossings": crossings, "box_crossings": box_crossings,
+            "edge_crossing_count": len(crossings),
+            "box_crossing_count": len(box_crossings)}
 
 
 def draw_schematic(workorder, scene, fig):
@@ -457,10 +622,18 @@ def draw_schematic(workorder, scene, fig):
         p.set_gid(f"containment:{cid}")
         ax.add_patch(p)
 
-    # entities
+    # entities (containers are drawn as dashed boxes above; do not double-fill)
+    container_ids = {c["container"] for c in workorder.get("containment", [])}
     for e in workorder["entities"]:
         gid = f"entity:{e['id']}"
         b = box[e["id"]]
+        if e["id"] in container_ids:
+            # label sits at the top-left inside the containment box
+            t = ax.text(b["x"] + 0.8, b["y"] + b["h"] - 0.8, e.get("label", ""),
+                        ha="left", va="top", fontsize=7.5, fontweight="bold",
+                        color="#34495e")
+            t.set_gid(gid + ":label")
+            continue
         _draw_shape(ax, b, gid)
         cx = b["x"] + b["w"] / 2
         cy = b["y"] + b["h"] / 2
@@ -476,7 +649,7 @@ def draw_schematic(workorder, scene, fig):
         if r.get("subject") not in box or r.get("object") not in box:
             continue  # endpoint missing; already reported as a validation error
         _, color = relation_visual(r.get("type"))
-        _draw_relation(ax, box, r, f"relation:{r['id']}", color)
+        _draw_relation(ax, box, r, f"relation:{r['id']}", color, scene)
 
     # legend: auto-generated from the relation types actually drawn,
     # so the legend always matches the arrows/T-bars in the figure.
@@ -528,34 +701,69 @@ def draw_schematic(workorder, scene, fig):
 # Chart drawing
 # --------------------------------------------------------------------------
 
+def _point_errors(s, pts):
+    """Return (lo, hi) arrays or None, from series-level or point-level errors."""
+    ser_err = s.get("error")
+    if ser_err is not None:
+        return [ser_err] * len(pts), [ser_err] * len(pts)
+    lo = [p.get("error_lo", p.get("error")) for p in pts]
+    hi = [p.get("error_hi", p.get("error")) for p in pts]
+    if any(v is not None for v in lo) or any(v is not None for v in hi):
+        lo = [v if v is not None else hi[i] for i, v in enumerate(lo)]
+        hi = [v if v is not None else lo[i] for i, v in enumerate(hi)]
+        return lo, hi
+    return None, None
+
+
 def draw_chart(workorder, fig):
     data = workorder.get("data") or {}
     series = data.get("series") or []
+    orientation = data.get("orientation", "vertical")
     ax = fig.add_subplot(111)
     ftype = workorder.get("figure_type", "bar_chart")
+    x_vals = (data.get("x") or {}).get("values")
+    use_cat = bool(x_vals) and all(isinstance(v, str) for v in x_vals)
     for idx, s in enumerate(series):
         color = s.get("color") or SERIES_COLORS[idx % len(SERIES_COLORS)]
         marker = MARKER_SHAPE.get(s.get("marker", "none"), "none")
-        xs = [p.get("x", i) for i, p in enumerate(s.get("points", []))]
-        ys = [p.get("y") for p in s.get("points", [])]
+        pts = [p for p in s.get("points", []) if p.get("y") is not None]
+        xs = [p["x"] if p.get("x") is not None else i for i, p in enumerate(pts)]
+        ys = [p["y"] for p in pts]
         gid = f"series:{s.get('id', idx)}"
+        lo, hi = _point_errors(s, pts)
+        yerr = [lo, hi] if lo is not None else None
         if ftype == "scatter":
             coll = ax.scatter(xs, ys, color=color, marker=marker, label=s.get("label"),
                               edgecolors="white", linewidths=0.5, zorder=3)
             coll.set_gid(gid)
+            if yerr is not None:
+                ax.errorbar(xs, ys, yerr=yerr, fmt="none", ecolor=color,
+                            elinewidth=1.0, capsize=2.0, zorder=4)
         elif ftype == "line_chart":
             lines = ax.plot(xs, ys, color=color, marker=marker if marker != "none" else None,
                             label=s.get("label"), lw=1.6, zorder=3)
             if lines:
                 lines[0].set_gid(gid)
+            if yerr is not None:
+                ax.errorbar(xs, ys, yerr=yerr, fmt="none", ecolor=color,
+                            elinewidth=1.0, capsize=2.0, zorder=4)
         else:
-            if len(series) > 1:
-                pos = [i + idx * 0.8 / len(series) for i in range(len(xs))]
-                bars = ax.bar(pos, ys, width=0.7 / len(series), color=color,
-                              label=s.get("label"), zorder=3)
+            if orientation == "horizontal":
+                if len(series) > 1:
+                    pos = [i + idx * 0.8 / len(series) for i in range(len(xs))]
+                    bars = ax.barh(pos, ys, height=0.7 / len(series), color=color,
+                                   label=s.get("label"), xerr=yerr, capsize=2.0, zorder=3)
+                else:
+                    bars = ax.barh(xs, ys, height=0.6, color=color, label=s.get("label"),
+                                   xerr=yerr, capsize=2.0, zorder=3)
             else:
-                bars = ax.bar(xs, ys, width=0.6, color=color, label=s.get("label"),
-                              zorder=3)
+                if len(series) > 1:
+                    pos = [i + idx * 0.8 / len(series) for i in range(len(xs))]
+                    bars = ax.bar(pos, ys, width=0.7 / len(series), color=color,
+                                  label=s.get("label"), yerr=yerr, capsize=2.0, zorder=3)
+                else:
+                    bars = ax.bar(xs, ys, width=0.6, color=color, label=s.get("label"),
+                                  yerr=yerr, capsize=2.0, zorder=3)
             for p in bars.patches:
                 p.set_gid(gid)
     xd = data.get("x") or {}
@@ -566,10 +774,28 @@ def draw_chart(workorder, fig):
         xlabel = f"{xlabel} ({xd['unit']})" if xlabel else xd["unit"]
     if yd.get("unit"):
         ylabel = f"{ylabel} ({yd['unit']})" if ylabel else yd["unit"]
-    ax.set_xlabel(xlabel, fontsize=8)
-    ax.set_ylabel(ylabel, fontsize=8)
+    if orientation == "horizontal":
+        ax.set_xlabel(ylabel, fontsize=8)
+        ax.set_ylabel(xlabel, fontsize=8)
+    else:
+        ax.set_xlabel(xlabel, fontsize=8)
+        ax.set_ylabel(ylabel, fontsize=8)
+    if (xd.get("scale") == "log") and orientation != "horizontal":
+        ax.set_xscale("log")
+    if (yd.get("scale") == "log") and orientation != "horizontal":
+        ax.set_yscale("log")
+    if (yd.get("scale") == "log") and orientation == "horizontal":
+        ax.set_xscale("log")
+    if use_cat:
+        if orientation == "horizontal":
+            ax.set_yticks(range(len(x_vals)))
+            ax.set_yticklabels(x_vals, fontsize=7)
+        else:
+            ax.set_xticks(range(len(x_vals)))
+            ax.set_xticklabels(x_vals, fontsize=7, rotation=30, ha="right")
     ax.tick_params(labelsize=7)
-    ax.grid(axis="y", linestyle="--", linewidth=0.4, color="#d5dbdb", zorder=0)
+    ax.grid(axis="x" if orientation == "horizontal" else "y", linestyle="--",
+            linewidth=0.4, color="#d5dbdb", zorder=0)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
     if series:
@@ -592,6 +818,8 @@ def render(workorder, manifest, output_dir):
     png_path = output_dir / "figure.png"
     pdf_path = output_dir / "figure.pdf"
 
+    scene = None
+    layout_issues = None
     if is_chart:
         fig = plt.figure(figsize=(6.0, 4.0), dpi=100)
         draw_chart(workorder, fig)
@@ -599,6 +827,7 @@ def render(workorder, manifest, output_dir):
         scene = build_scene(workorder)
         fig = plt.figure(figsize=(scene["W"] * UNIT, scene["H"] * UNIT), dpi=100)
         draw_schematic(workorder, scene, fig)
+        layout_issues = detect_layout_issues(scene["box"], workorder, scene)
 
     matplotlib.rcParams["svg.fonttype"] = "none"
     matplotlib.rcParams["pdf.fonttype"] = 42
@@ -614,13 +843,41 @@ def render(workorder, manifest, output_dir):
         "svg": str(svg_path.name),
         "png": str(png_path.name),
         "pdf": str(pdf_path.name),
-        "scene": (None if is_chart else build_scene(workorder)),
+        "scene": scene,
+        "layout_issues": layout_issues,
     }
 
 
 # --------------------------------------------------------------------------
 # Sidecar writers
 # --------------------------------------------------------------------------
+
+def export_cmyk(output_dir):
+    """Optional CMYK PDF for print journals via Ghostscript.
+
+    Returns (filename, detail). Returns (None, reason) when gs is unavailable or
+    fails, so the color-space limitation is recorded instead of silently claimed.
+    """
+    pdf = output_dir / "figure.pdf"
+    out = output_dir / "figure-cmyk.pdf"
+    if not pdf.is_file():
+        return None, "no source pdf"
+    try:
+        proc = subprocess.run(
+            ["gs", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=pdfwrite",
+             "-dColorConversionStrategy=CMYK", "-dProcessColorModel=/DeviceCMYK",
+             "-dPDFSETTINGS=/prepress", "-dEmbedAllFonts=true",
+             f"-sOutputFile={out}", str(pdf)],
+            capture_output=True, text=True, timeout=180)
+    except FileNotFoundError:
+        return None, ("ghostscript (gs) unavailable; see references/export-presets.md "
+                      "for the manual RGB->CMYK recipe")
+    except Exception as exc:
+        return None, f"gs error: {str(exc)[:200]}"
+    if out.is_file() and out.stat().st_size > 0:
+        return "figure-cmyk.pdf", "ghostscript CMYK conversion (prepress, fonts embedded)"
+    return None, (proc.stderr or proc.stdout or "")[-200:]
+
 
 def write_manifest(workorder, manifest, scene, output_dir):
     ents = {e["id"]: e for e in workorder.get("entities", [])}
@@ -698,7 +955,24 @@ def write_caption(workorder, output_dir):
     (output_dir / "figure-caption.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def write_qa(workorder, manifest, errors, warnings, output_dir, artifacts):
+def write_qa(workorder, manifest, errors, warnings, output_dir, artifacts, scene=None,
+             layout_issues=None):
+    series_count = len((workorder.get("data") or {}).get("series", []))
+    legend_count = len((workorder.get("legend") or {}).get("items", []))
+    hard_evidence_errors = [e for e in errors if e["kind"] == "evidence_not_found"]
+    exports = {
+        "svg_text_selectable": True,
+        "png_dpi": 300,
+        "pdf_font_embedded": True,
+        "color_space": "sRGB (all fills and strokes are hex #rrggbb by construction)",
+        "cmyk_pdf": artifacts.get("cmyk_pdf"),
+        "cmyk_detail": artifacts.get("cmyk_detail"),
+    }
+    if scene:
+        exports["dimensions_mm"] = {
+            "width": round(scene["W"] * UNIT * 25.4, 1),
+            "height": round(scene["H"] * UNIT * 25.4, 1),
+        }
     qa = {
         "case_id": workorder.get("case_id"),
         "created_at": now_iso(),
@@ -707,15 +981,14 @@ def write_qa(workorder, manifest, errors, warnings, output_dir, artifacts):
         "entity_count": len(workorder.get("entities", [])),
         "relation_count": len(workorder.get("relations", [])),
         "containment_count": len(workorder.get("containment", [])),
-        "series_count": len((workorder.get("data") or {}).get("series", [])),
-        "legend_item_count": len((workorder.get("legend") or {}).get("items", [])),
-        "evidence_bound": not any(e["kind"] == "evidence_not_found" for e in errors),
-        "exports": {
-            "svg_text_selectable": True,
-            "png_dpi": 300,
-            "pdf_font_embedded": True,
-        },
+        "series_count": series_count,
+        "legend_item_count": legend_count,
+        "evidence_bound": not hard_evidence_errors,
+        "legend_consistent": (legend_count == 0) or (series_count == 0) or (legend_count == series_count),
+        "exports": exports,
         "artifacts": artifacts,
     }
+    if layout_issues is not None:
+        qa["layout_issues"] = layout_issues
     (output_dir / "qa_report.json").write_text(json.dumps(qa, ensure_ascii=False, indent=2), encoding="utf-8")
     return qa

@@ -23,18 +23,16 @@
 
 关系的阅读方向是 `subject --type--> object`。视觉符号必须与科学含义一致：
 
-| relation type | 视觉符号 | 关键规则 |
+**`type` 决定视觉，原文动词写进 `label`。** 三类视觉 + 嵌套：
+
+| 视觉类 | 符号 | 常见 `type` 取值（含来源动词的规范化） |
 |---|---|---|
-| `activation` / `upregulates` | 实线箭头 → | 「A 激活 B」= A→B，绝不反向 |
-| `inhibition` / `downregulates` | 实线 T 形终止 ⊣ | 抑制画 T 形，不画箭头 |
-| `phosphorylation` | 箭头 + 标注 `P` | 磷酸化是共价修饰，方向指向被修饰方 |
-| `dephosphorylation` | 箭头 + 标注 `−P` | 去磷酸化 |
-| `binding` / `associates_with` | 虚线无箭头（或双向） | 无方向或双向相互作用 |
-| `translocation` | 箭头 + 标注 `translocates` | 位置转移 |
-| `produces` / `converts_to` | 箭头（物质流） | 生成、转化 |
-| `causal` | 箭头 | 因果/导致 |
-| `sequence` | 箭头 + 序号 | 时序/随后 |
-| `contains` / `part_of` | 嵌套（不用箭头） | 用 `containment` 表达，不画并列 |
+| 箭头（激活/促进/正向） | 实线箭头 → | `activation` `stimulation` `induction` `promotion` `increase` `enhancement` `upregulation` `phosphorylation` `dephosphorylation` `translocation` `production` `generation` `secretion` `conversion` `recruitment` `release` `catalysis` `mediation` `sequence` `causal` |
+| T 形（抑制/负向） | 实线 T 形终止 ⊣ | `inhibition` `downregulation` `suppression` `blockade` `repression` `decrease` `prevention` `inactivation` `knockdown` `silencing` `antagonism` |
+| 虚线（结合/关联，无方向） | 虚线无箭头 | `binding` `association` `interaction` `dimerization` `colocalization` `correlation` |
+| 嵌套（包含/组成） | 容器大框 | 用 `containment` 表达，不用箭头、不画并列 |
+
+磷酸化/去磷酸化在箭头旁标注 `P`/`−P`，转位标注 `translocates`，时序标注序号；这些都是 `label`，不改 `type`。拿不准方向时保留原文措辞写进 `label`，把不确定写进 `uncertainty`，不擅自判定方向。
 
 常见错误（必须避免）：
 
@@ -50,12 +48,12 @@
 - `group` 字段提示层级：`input`/`upstream` 在流起点，`core` 居中，`downstream`/`output` 在流终点，`control` 为对照或调控旁支。
 - 包含：`containment` 把成员放进容器大框，容器框自动包住成员；成员不再与容器并列连线。
 - 并列：同层实体并排，不加连线。
-- 渲染器负责留白、对齐、字号层级与简单避让；若特定实体必须固定位置，可在 `entities[].note` 说明，但坐标由渲染器计算。
+- 渲染器负责留白、对齐、字号层级；连线为边到边直连（主轴向），避免复杂绕行带来的额外歧义，渲染后统计边—边/边—盒交叉写入 `qa_report.layout_issues`（仅报告）。若特定实体必须固定位置，可在 `entities[].note` 说明，但坐标由渲染器计算。
 
 ## 4. 证据纪律
 
 - 每个实体、每条关系、每个数值/单位、每个图例项都有 `evidence`，含 `source_id`、`locator`（行号/段落/页码/单元格）与逐字 `quote`。
-- `quote` 必须是来源原文的逐字子串（仅 NFKC 与空白归一）。finalize 会回查：找不到该子串即报 `evidence_not_found` 并把状态降为 `partial`。
+- `quote` 尽量是来源原文的逐字子串（仅 NFKC 与空白归一）。finalize 回查时：`quote` 找到 → 通过；`quote` 未逐字命中但**实体/关系两端的标签**能在来源中定位（希腊字母自动归一，`TNF-α` ≡ `TNF-alpha`）→ 降为警告 `evidence_quote_not_verbatim`，不阻断出图；标签也找不到 → 才报 `evidence_not_found` 并降 `partial`。科学上是否画对最终由 LLM Judge 判定，机械校验只负责可追溯性。
 - 来源中的限定词（可能、显著、在……条件下、与……相关）与归属（作者自述/转述前人/假设/局限）要保留；不因「画图方便」而丢弃。
 - 冲突不择一覆盖：同一关系若来源矛盾，写入 `conflicts` 并保留双方证据。
 
@@ -64,6 +62,7 @@
 - 数据图的图例项必须与 `data.series` 的系列逐项对应，数目一致；每个系列一个颜色，颜色在图中与图例中一致。
 - 坐标轴标签与单位来自来源（`data.x.unit`、`data.y.unit`）；来源没有单位则留空，不补造。
 - 数值逐项从来源数据表转写，不做统计计算（本题不负责统计方法）。改动数据后重新渲染，图自动同步。
+- 支持：多系列分组柱、误差棒（系列级 `series.error` 或点级 `points[].error/error_lo/error_hi`）、分类 x 值（`data.x.values`）、对数轴（`data.x/y.scale=log`）、水平方向（`data.orientation=horizontal`）。
 
 ## 6. 导出规范
 
@@ -73,4 +72,4 @@
 - `figure.png`：300 dpi 位图预览。
 - `figure.pdf`：矢量、字体内嵌（TrueType）。
 
-检查项：尺寸（mm）、PNG≥300 dpi、PDF 字体内嵌、SVG 含 `<text>`、色板为 sRGB 十六进制、图例项数与数据/分类一致。
+检查项：尺寸（mm）、PNG≥300 dpi、PDF 字体内嵌、SVG 含 `<text>`、色板为 sRGB 十六进制、图例项数与数据/分类一致。期刊/模板预设与线宽、色彩空间要求见 `references/export-presets.md`。
